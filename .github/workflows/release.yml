@@ -1,0 +1,118 @@
+name: Build & release
+
+# Publishes a new version of Mewsik:
+#   - push a tag:           git tag v1.2.0 && git push origin v1.2.0
+#   - or run it by hand:    Actions tab → "Build & release" → Run workflow → enter a version
+#   - or automatically:     auto-rebuild.yml calls it when yt-dlp / spotDL ship a new version
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 1.2.0"
+        required: true
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then V="${GITHUB_REF_NAME#v}"; else V="${{ inputs.version }}"; fi
+          V="${V#v}"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "Building Mewsik $V"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Stamp version
+        shell: bash
+        run: sed -i "s/^__version__ = .*/__version__ = \"$VERSION\"/" mewsik.py
+
+      - name: Download ffmpeg (LGPL build) and deno
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_x
+          Get-ChildItem ffmpeg_x -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination bin
+          Invoke-WebRequest "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile deno.zip
+          Expand-Archive deno.zip -DestinationPath bin -Force
+          Get-ChildItem bin
+
+      - name: Build Mewsik.exe
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name Mewsik
+          --icon assets/icon.ico
+          --add-data "assets;assets"
+          --collect-all customtkinter
+          --collect-all yt_dlp
+          --collect-all yt_dlp_ejs
+          --collect-all spotdl
+          --collect-all ytmusicapi
+          --collect-all pykakasi
+          --collect-all syncedlyrics
+          --collect-submodules mutagen
+          --exclude-module static_ffmpeg
+          mewsik.py
+
+      - name: Add ffmpeg + deno to the app
+        shell: pwsh
+        run: Copy-Item -Recurse bin dist\Mewsik\bin
+
+      - name: Self-test the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Mewsik\Mewsik.exe -ArgumentList "--self-test", "$PWD\selftest.txt" -Wait -PassThru
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { throw "self-test failed" }
+          $p = Start-Process -FilePath dist\Mewsik\Mewsik.exe -ArgumentList "--run-spotdl", "$PWD\spotdl.txt", "--version" -Wait -PassThru
+          Write-Host "spotDL: $(Get-Content spotdl.txt)"
+          if ($p.ExitCode -ne 0) { throw "spotDL entry point failed" }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DAppVersion=$env:VERSION" installer\mewsik.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+      - name: Release notes
+        shell: bash
+        run: |
+          YT=$(python -c "import importlib.metadata as m; print(m.version('yt-dlp'))")
+          SP=$(python -c "import importlib.metadata as m; print(m.version('spotdl'))")
+          {
+            echo "Download **Mewsik-$VERSION-setup.exe** below and run it. Already installed? Mewsik will offer this update by itself."
+            echo
+            echo "Built with yt-dlp $YT · spotDL $SP"
+          } > notes.md
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: Mewsik ${{ env.VERSION }}
+          body_path: notes.md
+          generate_release_notes: true
+          files: dist/Mewsik-${{ env.VERSION }}-setup.exe

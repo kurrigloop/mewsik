@@ -1,0 +1,7 @@
+yt-dlp[default]
+spotdl
+customtkinter
+mutagen
+# only used when running from source (the installer bundles ffmpeg + deno)
+static-ffmpeg
+deno

@@ -1,0 +1,48 @@
+name: Auto-rebuild on yt-dlp / spotDL updates
+
+# Sites like YouTube change often and yt-dlp ships fixes within days.
+# Once a day this checks whether a newer yt-dlp or spotDL is out than the one in
+# the latest release. If so it releases a new patch version, and everyone's
+# Mewsik picks it up through the built-in updater.
+on:
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.cmp.outputs.needed }}
+      version: ${{ steps.cmp.outputs.version }}
+    steps:
+      - id: cmp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          REL=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,body 2>/dev/null || true)
+          if [ -z "$REL" ]; then echo "No release yet — nothing to compare."; echo "needed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          TAG=$(echo "$REL" | jq -r .tagName); BODY=$(echo "$REL" | jq -r .body)
+          YT=$(curl -s https://pypi.org/pypi/yt-dlp/json | jq -r .info.version)
+          SP=$(curl -s https://pypi.org/pypi/spotdl/json | jq -r .info.version)
+          echo "Latest release $TAG; PyPI has yt-dlp $YT, spotDL $SP"
+          if echo "$BODY" | grep -q "yt-dlp $YT" && echo "$BODY" | grep -q "spotDL $SP"; then
+            echo "Up to date."; echo "needed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          V=${TAG#v}; IFS=. read -r MA MI PA <<< "$V"
+          NEXT="$MA.$MI.$((PA + 1))"
+          echo "New engine version found → releasing $NEXT"
+          echo "needed=true" >> "$GITHUB_OUTPUT"; echo "version=$NEXT" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+    permissions:
+      contents: write

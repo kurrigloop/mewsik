@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+bin/
+*.spec
+ffmpeg.zip
+ffmpeg_x/
+deno.zip
+selftest.txt
+spotdl.txt
+notes.md
