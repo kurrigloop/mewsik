@@ -31,7 +31,7 @@ import customtkinter as ctk
 __version__ = "0.0.0-dev"           # stamped by the release build
 
 # GitHub "owner/repo" whose Releases the auto-updater watches.
-GITHUB_REPO = "OWNER/mewsik"
+GITHUB_REPO = "kurrigloop/mewsik"
 
 APP_NAME = "MEWSIK"                 # the dot-matrix logo redraws from this
 TAGLINE = "// audio ripper — youtube · soundcloud · bandcamp · spotify"
