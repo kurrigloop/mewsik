@@ -8,6 +8,9 @@ Black & white, ASCII/dot-matrix music downloader for Windows. Owner: kurrigloop.
   - Visualizer: equalizer bars fill left→right with progress; modes idle / busy / progress / done / fail. The cat bobs to a beat while downloading.
 - **Engines**: yt-dlp in-process for everything except Spotify; spotDL for Spotify, run as a child of the same program (`mewsik.exe --run-spotdl <logfile> ...args`) whose output is tailed from a log file (windowed exes have no stdout).
 - **Updater**: `Updater` checks `GITHUB_REPO` releases/latest on launch (frozen builds only), downloads `*-setup.exe`, runs it with `/VERYSILENT`; the installer relaunches the app.
+- **Window**: custom ASCII title bar (`[ - ] [ □ ] [ x ]`) on a borderless window (`overrideredirect`); Windows taskbar entry restored via WS_EX_APPWINDOW, minimize briefly restores the frame, maximize uses the work area, ◢ corner resizes. Use `tk.Tk.wm_geometry` (CTk's `geometry` rescales). `"ascii_titlebar": false` in settings falls back to the native bar.
+- **Album art**: real cover image (PIL → ImageTk) in a square left of the waveform; yt-dlp thumbnail per track, Spotify oEmbed then embedded cover from each saved file.
+- **Folders**: `folder_template` (tokens {artist} {album} {year}, `/` = sub-folder); the path line in section 03 cycles `FOLDER_STYLES`, ✎ for custom. Album folder decided once per album from its first track; non-album playlists → playlist name.
 - **Settings**: `%APPDATA%\Mewsik\settings.json` (migrates from the old `%APPDATA%\MusicDownloader`).
 
 ## Build & release

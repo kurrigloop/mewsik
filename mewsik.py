@@ -86,6 +86,7 @@ DEFAULTS = {
     "playlist_folders": True,
     "folder_template": "{artist} - {album}",   # {artist} {album} {year}, "/" makes a sub-folder
     "check_updates": True,
+    "ascii_titlebar": True,            # false = use the normal Windows title bar
     "spotify_client_id": "",
     "spotify_client_secret": "",
 }
@@ -895,7 +896,7 @@ class App(ctk.CTk):
         super().__init__(fg_color=BG)
         ctk.set_appearance_mode("dark")
         self.title(f"{APP_NAME.lower()}  {__version__}")
-        self.geometry("900x1000")
+        self.geometry("900x1030")
         self.minsize(760, 900)
 
         mono = pick_mono()
@@ -920,6 +921,8 @@ class App(ctk.CTk):
 
         self._build()
         self.after(300, self._set_icon)
+        if self.settings.get("ascii_titlebar", True):
+            self.after(350, self._go_borderless)
         if FROZEN and self.settings.get("check_updates", True):
             threading.Thread(target=self._check_updates, daemon=True).start()   # customtkinter sets its own icon at ~200ms
         self.after(40, self._tick)
@@ -937,10 +940,12 @@ class App(ctk.CTk):
 
     def _build(self):
         self.grid_columnconfigure(0, weight=1)
+        if self.settings.get("ascii_titlebar", True):
+            self._build_titlebar()
 
         # header: dot-matrix logo
         head = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
-        head.grid(row=0, column=0, sticky="ew", padx=20, pady=(14, 0))
+        head.grid(row=1, column=0, sticky="ew", padx=20, pady=(14, 0))
         self.cat_rows = len(CAT_BITMAP) + 2               # +2 rows of headroom for bobbing
         self.cat = DotMatrix(head, rows=self.cat_rows, cols=len(CAT_BITMAP[0]), min_dot=0.0)
         self.cat.pack(side="left")
@@ -956,7 +961,7 @@ class App(ctk.CTk):
                      anchor="w").pack(anchor="w", pady=(2, 0))
 
         # 01 links
-        box = self._section(1, "01 · LINKS  (one per line — songs, albums, playlists)", weight=2)
+        box = self._section(2, "01 · LINKS  (one per line — songs, albums, playlists)", weight=2)
         bar = ctk.CTkFrame(box, fg_color=BG)
         bar.pack(fill="x", padx=10)
         AsciiButton(bar, "PASTE", font=self.f_small, width=80, command=self._paste).pack(side="left")
@@ -967,7 +972,7 @@ class App(ctk.CTk):
         self.links.pack(fill="both", expand=True, padx=10, pady=10)
 
         # 02 options
-        box = self._section(2, "02 · FORMAT")
+        box = self._section(3, "02 · FORMAT")
         row = ctk.CTkFrame(box, fg_color=BG)
         row.pack(fill="x", padx=10, pady=(2, 4))
         ctk.CTkLabel(row, text="type  ", font=self.f_body, text_color=DIM).pack(side="left")
@@ -986,7 +991,7 @@ class App(ctk.CTk):
         self._on_format(self.settings["format"])
 
         # 03 output
-        box = self._section(3, "03 · SAVE TO")
+        box = self._section(4, "03 · SAVE TO")
         row = ctk.CTkFrame(box, fg_color=BG)
         row.pack(fill="x", padx=10, pady=(2, 10))
         ctk.CTkLabel(row, text=">", font=self.f_body, text_color=DIM).pack(side="left", padx=(0, 6))
@@ -1020,7 +1025,7 @@ class App(ctk.CTk):
 
         # actions
         act = ctk.CTkFrame(self, fg_color=BG)
-        act.grid(row=4, column=0, sticky="ew", padx=20, pady=(14, 0))
+        act.grid(row=5, column=0, sticky="ew", padx=20, pady=(14, 0))
         self.dl_btn = AsciiButton(act, "▶ DOWNLOAD", primary=True, font=self.f_big, height=40, width=190,
                                   command=self._start)
         self.dl_btn.pack(side="left")
@@ -1035,7 +1040,7 @@ class App(ctk.CTk):
 
         # visualizer
         vis_box = ctk.CTkFrame(self, fg_color=BG, corner_radius=0, border_width=1, border_color=LINE)
-        vis_box.grid(row=5, column=0, sticky="ew", padx=20, pady=(12, 0))
+        vis_box.grid(row=6, column=0, sticky="ew", padx=20, pady=(12, 0))
         vis_row = tk.Frame(vis_box, bg=BG)
         vis_row.pack(fill="x", padx=8, pady=8)
         side = self.VIS_ROWS * DOT_PITCH
@@ -1057,12 +1062,116 @@ class App(ctk.CTk):
         self.meta.pack(side="right")
 
         # log
-        self.grid_rowconfigure(6, weight=1)
+        self.grid_rowconfigure(7, weight=1)
         self.log_box = ctk.CTkTextbox(self, wrap="word", state="disabled", corner_radius=0, border_width=1,
                                       border_color=LINE, fg_color=BG, text_color="#bdbdbd",
                                       font=self.f_small)
-        self.log_box.grid(row=6, column=0, sticky="nsew", padx=20, pady=(12, 18))
+        self.log_box.grid(row=7, column=0, sticky="nsew", padx=20, pady=(12, 18))
         self._append_log(f"{APP_NAME.lower()} ready. paste links above and hit download.")
+
+    # ---------- ASCII title bar ---------- #
+    def _build_titlebar(self):
+        bar = tk.Frame(self, bg=BG, height=34)
+        bar.grid(row=0, column=0, sticky="ew")
+        tk.Frame(bar, bg=LINE, height=1).pack(side="bottom", fill="x")
+        title = tk.Label(bar, text=f"  mewsik  ", bg=BG, fg=FG, font=self.f_small)
+        title.pack(side="left", pady=6)
+        ver = tk.Label(bar, text=f"v{__version__}", bg=BG, fg=DIM, font=self.f_small)
+        ver.pack(side="left")
+        self.max_btn_lbl = None
+        for text, cmd in (("[ x ]", self._on_close), ("[ □ ]", self._toggle_max), ("[ - ]", self._minimize)):
+            b = tk.Label(bar, text=text, bg=BG, fg=FG, font=self.f_small, padx=6, cursor="hand2")
+            b.pack(side="right", padx=(0, 2 if text != "[ x ]" else 8))
+            b.bind("<Enter>", lambda e, w=b: w.configure(bg=FG, fg=BG))
+            b.bind("<Leave>", lambda e, w=b: w.configure(bg=BG, fg=FG))
+            b.bind("<ButtonRelease-1>", lambda e, c=cmd: c())
+        for w in (bar, title, ver):
+            w.bind("<ButtonPress-1>", self._drag_start)
+            w.bind("<B1-Motion>", self._drag_move)
+            w.bind("<Double-Button-1>", lambda e: self._toggle_max())
+        # resize corner, bottom right
+        grip = tk.Label(self, text="◢", bg=BG, fg=DIM, font=self.f_small, cursor="size_nw_se" if IS_WINDOWS else "bottom_right_corner")
+        grip.place(relx=1.0, rely=1.0, anchor="se")
+        grip.bind("<ButtonPress-1>", self._resize_start)
+        grip.bind("<B1-Motion>", self._resize_move)
+        self.bind("<Map>", self._on_map)
+        self.bind("<Alt-F4>", lambda e: self._on_close())
+        self._maxed, self._normal_geom, self._was_minimized = False, None, False
+        self.configure(highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE)
+
+    def _go_borderless(self):
+        self.overrideredirect(True)
+        self._show_in_taskbar()
+
+    def _show_in_taskbar(self):
+        """Borderless windows drop off the Windows taskbar; mark it as an app window again."""
+        if not IS_WINDOWS:
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetParent(self.winfo_id())
+            GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW = -20, 0x00040000, 0x00000080
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW)
+            self.withdraw()
+            self.after(10, self.deiconify)
+        except Exception:
+            pass
+
+    def _minimize(self):
+        # Windows can't minimize a borderless window, so briefly give the frame back.
+        self._was_minimized = True
+        self.overrideredirect(False)
+        self.iconify()
+
+    def _on_map(self, _=None):
+        if self._was_minimized and self.state() == "normal":
+            self._was_minimized = False
+            self.after(10, self._go_borderless)
+
+    def _work_area(self):
+        if IS_WINDOWS:
+            try:
+                import ctypes
+                from ctypes import wintypes
+                r = wintypes.RECT()
+                ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)   # SPI_GETWORKAREA
+                return r.left, r.top, r.right - r.left, r.bottom - r.top
+            except Exception:
+                pass
+        return 0, 0, self.winfo_screenwidth(), self.winfo_screenheight()
+
+    def _toggle_max(self):
+        if self._maxed:
+            tk.Tk.wm_geometry(self, self._normal_geom)
+        else:
+            self._normal_geom = tk.Tk.wm_geometry(self)
+            x, y, w, h = self._work_area()
+            tk.Tk.wm_geometry(self, f"{w}x{h}+{x}+{y}")
+        self._maxed = not self._maxed
+
+    def _drag_start(self, e):
+        if self._maxed:                                   # dragging a maximized window restores it under the mouse
+            w = int(self._normal_geom.split("x")[0])
+            self._toggle_max()
+            tk.Tk.wm_geometry(self, f"+{e.x_root - w // 2}+{e.y_root - 15}")
+            self.update_idletasks()
+        self._drag = (e.x_root - self.winfo_x(), e.y_root - self.winfo_y())
+
+    def _drag_move(self, e):
+        dx, dy = self._drag
+        tk.Tk.wm_geometry(self, f"+{e.x_root - dx}+{max(0, e.y_root - dy)}")
+
+    def _resize_start(self, e):
+        self._resize = (e.x_root, e.y_root, self.winfo_width(), self.winfo_height())
+
+    def _resize_move(self, e):
+        x0, y0, w0, h0 = self._resize
+        mw, mh = tk.Tk.wm_minsize(self)
+        w, h = max(mw, w0 + e.x_root - x0), max(mh, h0 + e.y_root - y0)
+        tk.Tk.wm_geometry(self, f"{w}x{h}")
+        self._maxed = False
 
     def _set_icon(self):
         try:
