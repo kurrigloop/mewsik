@@ -2,6 +2,7 @@ yt-dlp[default]
 spotdl
 customtkinter
 mutagen
+pillow
 # only used when running from source (the installer bundles ffmpeg + deno)
 static-ffmpeg
 deno
