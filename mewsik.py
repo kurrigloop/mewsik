@@ -853,8 +853,6 @@ class App(ctk.CTk):
                     height, bright = 0.25 + 0.75 * wave, 1.0
                 else:
                     height, bright = 0.12 * wave, 0.35
-                if abs(x - shown) < 1.2 / cols:          # leading scanline
-                    height, bright = 1.0, 1.0
             elif mode == "busy":                          # unknown progress: sweeping glow
                 sweep = 0.5 + 0.5 * sin(t * 1.5)
                 g = exp(-((x - sweep) * 5) ** 2)
