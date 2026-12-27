@@ -461,63 +461,85 @@ class Updater:
 # Dot matrix canvas
 # --------------------------------------------------------------------------- #
 LEVELS = 12
-GRAYS = ["#232323"] + [
-    "#{0:02x}{0:02x}{0:02x}".format(int(40 + (255 - 40) * (i / LEVELS) ** 0.9)) for i in range(1, LEVELS + 1)
-]
+
+
+DOT_PITCH = 4          # px per dot — the same everywhere (cat, title, visualizer)
+
+
+def _gray(level):
+    return 35 if level == 0 else int(40 + (255 - 40) * (level / LEVELS) ** 0.9)
+
+
+def make_sprites(pitch, min_dot):
+    """One pitch x pitch RGB tile per brightness level: an anti-aliased round dot
+    whose size and brightness grow with the level. Returned as rows of bytes."""
+    ss = 8                                         # supersampling for smooth edges
+    sprites = []
+    for level in range(LEVELS + 1):
+        if level == 0:
+            rad = pitch * 0.14                     # faint grid dot when "off"
+        else:
+            rad = pitch * 0.48 * (min_dot + (1 - min_dot) * level / LEVELS)
+        g = _gray(level)
+        c = pitch / 2
+        rows = []
+        for y in range(pitch):
+            row = bytearray()
+            for x in range(pitch):
+                hit = 0
+                for sy in range(ss):
+                    for sx in range(ss):
+                        dx = x + (sx + 0.5) / ss - c
+                        dy = y + (sy + 0.5) / ss - c
+                        hit += dx * dx + dy * dy <= rad * rad
+                v = int(g * hit / (ss * ss))
+                row += bytes((v, v, v))
+            rows.append(bytes(row))
+        sprites.append(rows)
+    return sprites
 
 
 class DotMatrix(tk.Canvas):
-    """A grid of round dots. `rows` is fixed; columns fill whatever width we get.
-    Each dot takes a 0..1 value: size and brightness grow with it (halftone)."""
+    """A grid of round dots, drawn as one image per frame (fast even with
+    thousands of dots). `rows` is fixed; columns are fixed too if `cols` is
+    given, otherwise they fill the width. Each dot takes a 0..1 value: size and
+    brightness grow with it (halftone)."""
 
-    def __init__(self, master, rows, height, min_dot=0.22, cols=None, **kw):
+    def __init__(self, master, rows, cols=None, min_dot=0.2, pitch=DOT_PITCH, **kw):
         if cols:
-            kw.setdefault("width", int(height * cols / rows))
-        super().__init__(master, bg=BG, highlightthickness=0, height=height, **kw)
-        self.rows = rows
-        self.fixed_cols = cols
-        self.cols = 0
-        self.min_dot = min_dot
-        self.ids, self.centers, self.state = [], [], []
-        self.bind("<Configure>", self._layout)
+            kw.setdefault("width", cols * pitch)
+        super().__init__(master, bg=BG, highlightthickness=0, height=rows * pitch, **kw)
+        self.rows, self.fixed_cols, self.pitch = rows, cols, pitch
+        self.cols = cols or 0
+        self.sprites = make_sprites(pitch, min_dot)
+        self.header = b""
+        self.last = None
+        self.img = tk.PhotoImage(width=1, height=1)
+        self.item = self.create_image(0, 0, anchor="nw", image=self.img)
+        if not cols:
+            self.bind("<Configure>", self._layout)
 
     def _layout(self, _=None):
-        w, h = self.winfo_width(), self.winfo_height()
-        if w < 20 or h < 20:
-            return
-        if self.fixed_cols:
-            cols = self.fixed_cols
-            self.pitch = min(h / self.rows, w / cols)
-        else:
-            self.pitch = h / self.rows
-            cols = int(w / self.pitch)
-        if cols == self.cols and self.ids:
-            return
-        self.delete("all")
-        self.cols = cols
-        ox = (w - cols * self.pitch) / 2
-        self.ids, self.centers = [], []
-        for r in range(self.rows):
-            for c in range(cols):
-                cx, cy = ox + (c + 0.5) * self.pitch, (h - self.rows * self.pitch) / 2 + (r + 0.5) * self.pitch
-                self.centers.append((cx, cy))
-                self.ids.append(self.create_oval(cx, cy, cx, cy, fill=GRAYS[0], outline=""))
-        self.state = [-1] * len(self.ids)
+        cols = max(0, self.winfo_width() // self.pitch)
+        if cols != self.cols:
+            self.cols, self.last = cols, None
 
     def paint(self, values):
         """values: flat list, row-major, len == rows*cols."""
-        if len(values) != len(self.ids):
+        cols, p = self.cols, self.pitch
+        if not cols or len(values) != self.rows * cols:
             return
-        half = self.pitch * 0.47
-        for i, v in enumerate(values):
-            q = int(max(0.0, min(1.0, v)) * LEVELS + 0.5)
-            if q == self.state[i]:
-                continue
-            self.state[i] = q
-            rad = half * (self.min_dot + (1 - self.min_dot) * q / LEVELS)
-            cx, cy = self.centers[i]
-            self.coords(self.ids[i], cx - rad, cy - rad, cx + rad, cy + rad)
-            self.itemconfigure(self.ids[i], fill=GRAYS[q])
+        q = [int((0.0 if v < 0 else 1.0 if v > 1 else v) * LEVELS + 0.5) for v in values]
+        if q == self.last:
+            return
+        self.last = q
+        sp = self.sprites
+        out = [b"P6 %d %d 255\n" % (cols * p, self.rows * p)]
+        for r in range(self.rows):
+            row = q[r * cols:(r + 1) * cols]
+            for y in range(p):
+                out.append(b"".join([sp[lv][y] for lv in row]))
+        self.img.configure(data=b"".join(out), format="ppm", width=cols * p, height=self.rows * p)
 
 
 # Wordmark "mewsik" in the font "Unregistered Hype" by C. T. Allen
@@ -672,7 +694,7 @@ class AsciiChoice(ctk.CTkFrame):
 # Window
 # --------------------------------------------------------------------------- #
 class App(ctk.CTk):
-    VIS_ROWS = 14
+    VIS_ROWS = 38
 
     def __init__(self):
         super().__init__(fg_color=BG)
@@ -723,7 +745,7 @@ class App(ctk.CTk):
         head = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
         head.grid(row=0, column=0, sticky="ew", padx=20, pady=(14, 0))
         self.cat_rows = len(CAT_BITMAP) + 2               # +2 rows of headroom for bobbing
-        self.cat = DotMatrix(head, rows=self.cat_rows, cols=len(CAT_BITMAP[0]), height=190, min_dot=0.0)
+        self.cat = DotMatrix(head, rows=self.cat_rows, cols=len(CAT_BITMAP[0]), min_dot=0.0)
         self.cat.pack(side="left")
         # crisp it up: strong ink -> full dot, faint edges -> half dot, the rest off
         self.cat_bits = [[min(1.0, int(ch) / 9 * 1.3) if int(ch) >= 2 else 0.0 for ch in row]
@@ -731,7 +753,7 @@ class App(ctk.CTk):
         right = ctk.CTkFrame(head, fg_color=BG, corner_radius=0)
         right.pack(side="left", fill="x", expand=True, padx=(16, 0))
         self.logo_bits = [[int(ch) for ch in row] for row in WORDMARK]
-        self.logo = DotMatrix(right, rows=len(WORDMARK) + 2, height=96, min_dot=0.18)
+        self.logo = DotMatrix(right, rows=len(WORDMARK) * 2 + 4, min_dot=0.2)   # each font block = 2x2 dots
         self.logo.pack(fill="x")
         ctk.CTkLabel(right, text=f"{TAGLINE}   v{__version__}", font=self.f_small, text_color=DIM, anchor="w").pack(
             anchor="w", pady=(2, 0))
@@ -795,7 +817,7 @@ class App(ctk.CTk):
         # visualizer
         vis_box = ctk.CTkFrame(self, fg_color=BG, corner_radius=0, border_width=1, border_color=LINE)
         vis_box.grid(row=5, column=0, sticky="ew", padx=20, pady=(12, 0))
-        self.vis = DotMatrix(vis_box, rows=self.VIS_ROWS, height=self.VIS_ROWS * 11)
+        self.vis = DotMatrix(vis_box, rows=self.VIS_ROWS)
         self.vis.pack(fill="x", padx=8, pady=8)
         status_row = ctk.CTkFrame(vis_box, fg_color=BG)
         status_row.pack(fill="x", padx=10, pady=(0, 6))
@@ -846,8 +868,9 @@ class App(ctk.CTk):
         sin, exp = math.sin, math.exp
         for c in range(cols):
             x = c / max(1, cols - 1)
-            wave = 0.5 + 0.5 * (0.5 * sin(c * 0.31 + t * 2.4) + 0.3 * sin(c * 0.13 - t * 1.3)
-                                + 0.2 * sin(c * 0.77 + t * 4.3))
+            k = c * DOT_PITCH / 11                       # keep the wave's width independent of dot size
+            wave = 0.5 + 0.5 * (0.5 * sin(k * 0.31 + t * 2.4) + 0.3 * sin(k * 0.13 - t * 1.3)
+                                + 0.2 * sin(k * 0.77 + t * 4.3))
             if mode == "progress":
                 if x <= shown:
                     height, bright = 0.25 + 0.75 * wave, 1.0
@@ -915,11 +938,11 @@ class App(ctk.CTk):
         sweep = (t * 0.35) % 1.6 - 0.3                    # slow light sweep across the word
         vals = [0.0] * (rows * cols)
         for r in range(rows):
-            br = r - 1
+            br = (r - 2) // 2
             for c in range(cols):
-                on = 0 <= br < len(bits) and c < bw and bits[br][c]
+                on = r >= 2 and br < len(bits) and c < bw * 2 and bits[br][c // 2]
                 if on:
-                    x = c / max(1, bw)
+                    x = c / max(1, bw * 2)
                     vals[r * cols + c] = 0.9 + 0.1 * math.exp(-((x - sweep) * 6) ** 2)
                 else:
                     vals[r * cols + c] = 0.0
