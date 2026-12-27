@@ -24,3 +24,7 @@ SOFTWARE.
 The installer also ships third-party software under their own licenses:
 yt-dlp (Unlicense), spotDL (MIT), customtkinter (MIT), mutagen (GPL-2.0),
 FFmpeg (LGPL-2.1+, build from github.com/BtbN/FFmpeg-Builds), Deno (MIT).
+
+The app's title wordmark is adapted from the font "Unregistered Hype" by C. T. Allen
+(https://fontstruct.com/fontstructions/show/1873156), CC BY-SA 3.0; that wordmark
+bitmap (WORDMARK in mewsik.py) is licensed CC BY-SA 3.0. See assets/wordmark-font-license.txt.

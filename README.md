@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/icon.png" width="128" alt="Mewsik cat"></p>
 
-<h1 align="center">MEWSIK</h1>
+<h1 align="center">mewsik</h1>
 <p align="center"><code>// audio ripper — youtube · soundcloud · bandcamp · spotify</code></p>
 
 A black & white, terminal-style music downloader for Windows. Paste links, pick **MP3 / FLAC / OGG**, hit download, and watch the dot-matrix equalizer fill while the cat bobs its head.
@@ -54,3 +54,7 @@ scripts/                         run-from-source helpers
 ## Notes
 - FLAC from these sites is a lossless *container* around lossy source audio. It won't sound better than the original stream, just bigger.
 - Only download music you have the right to: your own uploads, free/CC-licensed tracks, Bandcamp purchases and so on.
+
+## Credits
+- Title lettering: **Unregistered Hype** by C. T. Allen ([FontStruct](https://fontstruct.com/fontstructions/show/1873156)), licensed [CC BY-SA 3.0](http://creativecommons.org/licenses/by-sa/3.0/). The dot-matrix wordmark in the app is drawn from it and shared under the same license.
+- Cat logo: drawn by kurrigloop.
