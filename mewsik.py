@@ -84,9 +84,7 @@ DEFAULTS = {
     "output_dir": str(Path.home() / "Music"),
     "embed_art": True,
     "playlist_folders": True,
-    "folder_preset": "ARTIST - ALBUM",
-    "folder_custom": "{artist}/{year} - {album}",
-    "art_layout": "card",              # card | header | waves | off
+    "folder_template": "{artist} - {album}",   # {artist} {album} {year}, "/" makes a sub-folder
     "check_updates": True,
     "spotify_client_id": "",
     "spotify_client_secret": "",
@@ -159,13 +157,14 @@ def human_speed(bps):
 
 
 # Album folder naming. Tokens: {artist} {album} {year} {playlist}
-FOLDER_PRESETS = {
-    "ARTIST - ALBUM": "{artist} - {album}",
-    "ARTIST/ALBUM": "{artist}/{album}",
-    "ARTIST/YEAR - ALBUM": "{artist}/{year} - {album}",
-    "ALBUM": "{album}",
-    "CUSTOM": None,
-}
+FOLDER_STYLES = [                  # clicking the folder line in the app cycles through these
+    "{artist} - {album}",
+    "{album} - {artist}",
+    "{artist}/{album}",
+    "{artist}/{year} - {album}",
+    "{album} ({artist})",
+    "{album}",
+]
 _BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -646,33 +645,17 @@ class Updater:
 LEVELS = 12
 
 
-def load_cover(data):
-    """Decode cover-art bytes into a grayscale PIL image, trimming letterbox bars."""
+def load_cover(data, size):
+    """Decode cover-art bytes into a square RGB image of `size` px (letterbox bars trimmed)."""
     from PIL import Image, ImageOps
 
     im = Image.open(io.BytesIO(data))
     im.load()
-    im = ImageOps.exif_transpose(im).convert("L")
-    box = im.point(lambda v: 255 if v > 16 else 0).getbbox()
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    box = im.convert("L").point(lambda v: 255 if v > 16 else 0).getbbox()
     if box and box[2] - box[0] > im.width * 0.3 and box[3] - box[1] > im.height * 0.3:
         im = im.crop(box)
-    return ImageOps.autocontrast(im, cutoff=1)
-
-
-def cover_values(im, cols, rows):
-    """Centre-crop the cover to cols:rows and turn it into 0..1 dot values."""
-    from PIL import Image
-
-    w, h = im.size
-    want = cols / rows
-    if w / h > want:
-        nw = int(h * want)
-        box = ((w - nw) // 2, 0, (w - nw) // 2 + nw, h)
-    else:
-        nh = int(w / want)
-        box = (0, (h - nh) // 2, w, (h - nh) // 2 + nh)
-    small = im.crop(box).resize((cols, rows), Image.BOX)
-    return [(p / 255) ** 1.15 for p in small.getdata()]
+    return ImageOps.fit(im, (size, size), Image.LANCZOS)
 
 
 DOT_PITCH = 4          # px per dot — the same everywhere (cat, title, visualizer)
@@ -932,9 +915,7 @@ class App(ctk.CTk):
         self.vis_event_t = 0.0
         self.frame = 0
         self.status_text = "ready"
-        self.cover_img = None             # current song's cover (PIL, grayscale)
-        self.cover_t = 0.0                # when it arrived (for the scan-in effect)
-        self.cover_cache = {}
+        self.cover_photo = None           # current song's cover (Tk image)
         self.track = {}
 
         self._build()
@@ -971,9 +952,8 @@ class App(ctk.CTk):
         self.logo_bits = [[int(ch) for ch in row] for row in WORDMARK]
         self.logo = DotMatrix(right, rows=len(WORDMARK) * 2 + 4, min_dot=0.2)   # each font block = 2x2 dots
         self.logo.pack(fill="x")
-        self.tag_lbl = ctk.CTkLabel(right, text=f"{TAGLINE}   v{__version__}", font=self.f_small,
-                                    text_color=DIM, anchor="w")
-        self.tag_lbl.pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(right, text=f"{TAGLINE}   v{__version__}", font=self.f_small, text_color=DIM,
+                     anchor="w").pack(anchor="w", pady=(2, 0))
 
         # 01 links
         box = self._section(1, "01 · LINKS  (one per line — songs, albums, playlists)", weight=2)
@@ -1015,19 +995,26 @@ class App(ctk.CTk):
                      text_color=FG, font=self.f_body).pack(side="left", fill="x", expand=True)
         AsciiButton(row, "BROWSE", font=self.f_small, width=90, command=self._browse).pack(side="left", padx=6)
         AsciiButton(row, "OPEN", font=self.f_small, width=70, command=self._open_folder).pack(side="left")
+        # album folders: one line showing the real path. Click / scroll it to switch style, ✎ to type your own.
         row = ctk.CTkFrame(box, fg_color=BG)
         row.pack(fill="x", padx=10, pady=(0, 2))
-        ctk.CTkLabel(row, text="album folders  ", font=self.f_small, text_color=DIM).pack(side="left")
-        self.folder_choice = AsciiChoice(row, list(FOLDER_PRESETS), self.settings["folder_preset"], self.f_small,
-                                         command=lambda _: self._update_folder_example())
-        self.folder_choice.pack(side="left")
-        self.custom_var = ctk.StringVar(value=self.settings["folder_custom"])
-        self.custom_entry = ctk.CTkEntry(row, textvariable=self.custom_var, corner_radius=0, border_width=0,
-                                         fg_color="#080808", text_color=FG, font=self.f_small, width=220)
-        self.custom_var.trace_add("write", lambda *_: self._update_folder_example())
-        self.folder_example = ctk.CTkLabel(box, text="", font=self.f_small, text_color=DIM, anchor="w",
-                                           justify="left")
-        self.folder_example.pack(fill="x", padx=12, pady=(0, 8))
+        ctk.CTkLabel(row, text="album folder", font=self.f_small, text_color=DIM).pack(side="left")
+        self.folder_tmpl = self.settings["folder_template"]
+        self.folder_btn = ctk.CTkButton(row, text="", anchor="w", corner_radius=0, border_width=0, fg_color=BG,
+                                        hover_color=HOVER, text_color=FG, font=self.f_small,
+                                        command=lambda: self._cycle_folder(1))
+        self.folder_btn.pack(side="left", fill="x", expand=True, padx=(8, 4))
+        self.folder_btn.bind("<MouseWheel>", lambda e: self._cycle_folder(-1 if e.delta > 0 else 1))
+        self.folder_btn.bind("<Button-4>", lambda e: self._cycle_folder(-1))
+        self.folder_btn.bind("<Button-5>", lambda e: self._cycle_folder(1))
+        self.folder_edit_btn = AsciiButton(row, "✎", font=self.f_small, width=36, command=self._edit_folder)
+        self.folder_edit_btn.pack(side="left")
+        self.folder_entry = ctk.CTkEntry(row, corner_radius=0, border_width=1, border_color=FG, fg_color="#080808",
+                                         text_color=FG, font=self.f_small)
+        self.folder_entry.bind("<Return>", lambda e: self._edit_folder_done(True))
+        self.folder_entry.bind("<Escape>", lambda e: self._edit_folder_done(False))
+        self.folder_hint = ctk.CTkLabel(box, text="", font=self.f_small, text_color=DIM, anchor="w")
+        self.folder_hint.pack(fill="x", padx=12, pady=(0, 8))
         self.out_var.trace_add("write", lambda *_: self._update_folder_example())
         self._update_folder_example()
 
@@ -1051,14 +1038,17 @@ class App(ctk.CTk):
         vis_box.grid(row=5, column=0, sticky="ew", padx=20, pady=(12, 0))
         vis_row = tk.Frame(vis_box, bg=BG)
         vis_row.pack(fill="x", padx=8, pady=8)
-        self.cover_cv = DotMatrix(vis_row, rows=self.VIS_ROWS, cols=self.VIS_ROWS, min_dot=0.0)
-        if self.settings["art_layout"] == "card":
-            self.cover_cv.pack(side="left", padx=(0, 10))
+        side = self.VIS_ROWS * DOT_PITCH
+        card = tk.Frame(vis_row, bg=BG, width=side, height=side)
+        card.pack(side="left", padx=(0, 10))
+        card.pack_propagate(False)
+        self.cover_cv = DotMatrix(card, rows=self.VIS_ROWS, cols=self.VIS_ROWS, min_dot=0.0)   # placeholder cat
+        self.cover_cv.place(x=0, y=0)
+        self.cover_lbl = tk.Label(card, bg=BG, bd=0, highlightthickness=0)
         self.vis = DotMatrix(vis_row, rows=self.VIS_ROWS)
         self.vis.pack(side="left", fill="x", expand=True)
         self.track_lbl = ctk.CTkLabel(vis_box, text="", font=self.f_body, text_color=FG, anchor="w")
-        if self.settings["art_layout"] != "header":       # header layout shows it under the title instead
-            self.track_lbl.pack(fill="x", padx=10)
+        self.track_lbl.pack(fill="x", padx=10)
         status_row = ctk.CTkFrame(vis_box, fg_color=BG)
         status_row.pack(fill="x", padx=10, pady=(0, 6))
         self.status = ctk.CTkLabel(status_row, text="", font=self.f_body, text_color=FG, anchor="w")
@@ -1092,49 +1082,33 @@ class App(ctk.CTk):
         if self.frame % 2 == 0:
             self._draw_logo(t)
             self._draw_cat(t)
-            if self.settings["art_layout"] == "card":
-                self._draw_card(t)
+            if self.cover_photo is None:
+                self._draw_card()
         cursor = "█" if int(t * 2) % 2 == 0 else " "
         self.status.configure(text=f"> {self.status_text} {cursor}")
         self.after(40, self._tick)
 
     # ---------- cover art ---------- #
-    def _cover(self, cols, rows):
-        if self.cover_img is None:
-            return None
-        key = (cols, rows)
-        if key not in self.cover_cache:
-            self.cover_cache[key] = cover_values(self.cover_img, cols, rows)
-        return self.cover_cache[key]
-
-    def _scan(self, r, rows, t):
-        """Cover 'prints' in top to bottom when it arrives, with a bright scanline."""
-        p = (t - self.cover_t) / 0.8
-        y = r / rows
-        if y < p - 2 / rows:
-            return 1.0
-        if y < p:
-            return 1.35
-        return 0.0
-
-    def _draw_card(self, t):
+    def _draw_card(self):
+        """No cover yet: a faint dotted cat sits where the album art goes."""
         cv = self.cover_cv
-        n = cv.rows
-        art = self._cover(n, n)
-        vals = [0.0] * (n * n)
-        if art:
-            for r in range(n):
-                k = self._scan(r, n, t)
-                if k:
-                    base = r * n
-                    for c in range(n):
-                        vals[base + c] = min(1.0, art[base + c] * k)
-        else:                                             # no cover yet: a faint cat
-            bits, m = self.cat_bits, len(self.cat_bits)
-            for r in range(n):
-                for c in range(n):
-                    vals[r * n + c] = 0.3 * bits[r * m // n][c * m // n]
-        cv.paint(vals)
+        n, bits, m = cv.rows, self.cat_bits, len(self.cat_bits)
+        cv.paint([0.3 * bits[r * m // n][c * m // n] for r in range(n) for c in range(n)])
+
+    def _show_cover(self, data):
+        from PIL import ImageTk
+
+        try:
+            img = load_cover(data, self.VIS_ROWS * DOT_PITCH)
+        except Exception:
+            return
+        self.cover_photo = ImageTk.PhotoImage(img)
+        self.cover_lbl.configure(image=self.cover_photo)
+        self.cover_lbl.place(x=0, y=0)
+
+    def _clear_cover(self):
+        self.cover_photo = None
+        self.cover_lbl.place_forget()
 
     def _draw_vis(self, t):
         v = self.vis
@@ -1174,14 +1148,6 @@ class App(ctk.CTk):
                 from_bottom = rows - 1 - r
                 fill = max(0.0, min(1.0, col_h - from_bottom))
                 vals[r * cols + c] = fill * bright
-        art = self._cover(rows, rows) if self.settings["art_layout"] == "waves" else None
-        if art:                                           # the cover, repeated, shows through the bars
-            for r in range(rows):
-                if not self._scan(r, rows, t):
-                    continue
-                base, abase = r * cols, r * rows
-                for c in range(cols):
-                    vals[base + c] *= 0.12 + 0.88 * art[abase + c % rows]
         v.paint(vals)
 
     def _draw_cat(self, t):
@@ -1204,14 +1170,6 @@ class App(ctk.CTk):
             gain = 0.9 if int(since * 10) % 3 else 0.2
         sweep = (t * 0.3) % 1.8 - 0.4
         vals = [0.0] * (rows * cols)
-        if self.settings["art_layout"] == "header" and self.cover_img is not None:
-            art = self._cover(cols, cols)
-            for r in range(cols):
-                k = self._scan(r, cols, t)
-                for c in range(cols):
-                    vals[(r + 1) * cols + c] = min(1.0, art[r * cols + c] * k)
-            cv.paint(vals)
-            return
         for r in range(rows):
             br = r - offset
             if not 0 <= br < len(self.cat_bits):
@@ -1266,25 +1224,43 @@ class App(ctk.CTk):
         else:
             subprocess.Popen(["xdg-open" if sys.platform != "darwin" else "open", str(p)])
 
-    def _folder_template(self):
-        preset = self.folder_choice.value
-        return FOLDER_PRESETS.get(preset) or self.custom_var.get().strip() or DEFAULTS["folder_custom"]
+    def _cycle_folder(self, step):
+        styles = FOLDER_STYLES
+        i = styles.index(self.folder_tmpl) if self.folder_tmpl in styles else -1
+        self.folder_tmpl = styles[(i + step) % len(styles)]
+        self._update_folder_example()
+
+    def _edit_folder(self):
+        self.folder_btn.pack_forget()
+        self.folder_edit_btn.pack_forget()
+        self.folder_entry.delete(0, "end")
+        self.folder_entry.insert(0, self.folder_tmpl)
+        self.folder_entry.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self.folder_entry.focus_set()
+        self.folder_hint.configure(text="type a pattern with {artist} {album} {year} — use / for a sub-folder · "
+                                        "enter = save · esc = cancel")
+
+    def _edit_folder_done(self, save):
+        if save:
+            text = self.folder_entry.get().strip()
+            if text and render_folder(text, artist="a", album="b", year="c"):
+                self.folder_tmpl = text
+        self.folder_entry.pack_forget()
+        self.folder_btn.pack(side="left", fill="x", expand=True, padx=(8, 4))
+        self.folder_edit_btn.pack(side="left")
+        self._update_folder_example()
 
     def _update_folder_example(self):
-        if not hasattr(self, "folder_example"):
+        if not hasattr(self, "folder_hint"):
             return
-        if self.folder_choice.value == "CUSTOM":
-            if not self.custom_entry.winfo_ismapped():
-                self.custom_entry.pack(side="left", padx=(6, 0))
-        elif self.custom_entry.winfo_ismapped():
-            self.custom_entry.pack_forget()
         base = (self.out_var.get().strip() or "Music").rstrip("\\/")
         sep = "\\" if IS_WINDOWS or "\\" in base else "/"
-        parts = render_folder(self._folder_template(), artist="Artist", album="Album", year="2024",
-                              playlist="Playlist")
-        self.folder_example.configure(
-            text=f"album    → {sep.join([base, *parts, 'Artist - Song.mp3'])}\n"
-                 f"playlist → {sep.join([base, 'Playlist Name', 'Artist - Song.mp3'])}")
+        parts = render_folder(self.folder_tmpl, artist="Artist", album="Album", year="2024")
+        self.folder_btn.configure(text=f"{base}{sep}{sep.join(parts)}{sep}")
+        styles = FOLDER_STYLES
+        where = f"style {styles.index(self.folder_tmpl) + 1}/{len(styles)}" if self.folder_tmpl in styles else "custom"
+        self.folder_hint.configure(text=f"↑ click or scroll to change · {where} · playlists go in their own folder "
+                                        f"by playlist name")
 
     def _on_format(self, value):
         self.rate.set_enabled(value == "MP3")
@@ -1296,10 +1272,8 @@ class App(ctk.CTk):
             output_dir=self.out_var.get().strip() or DEFAULTS["output_dir"],
             embed_art=self.art.value,
             playlist_folders=self.folders.value,
-            folder_preset=self.folder_choice.value,
-            folder_custom=self.custom_var.get().strip() or DEFAULTS["folder_custom"],
+            folder_template=self.folder_tmpl,
         )
-        self.settings["folder_template"] = self._folder_template()
         save_settings(self.settings)
         return dict(self.settings)
 
@@ -1317,9 +1291,9 @@ class App(ctk.CTk):
         self.pct.configure(text="000%", text_color=FG)
         self.meta.configure(text="")
         self.status_text = "starting"
-        self.cover_img, self.cover_cache, self.track = None, {}, {}
+        self.track = {}
+        self._clear_cover()
         self.track_lbl.configure(text="")
-        self.tag_lbl.configure(text=f"{TAGLINE}   v{__version__}", text_color=DIM)
         self.engine = Downloader(urls, opts, lambda *m: self.msgs.put(m), threading.Event())
         threading.Thread(target=self.engine.run, daemon=True).start()
 
@@ -1398,15 +1372,8 @@ class App(ctk.CTk):
                     if tr["album"] and tr["album"] != tr["title"]:
                         line += f"  ·  {tr['album']}"
                     self.track_lbl.configure(text=line[:95])
-                    if self.settings["art_layout"] == "header":
-                        self.tag_lbl.configure(text=line[:80], text_color=FG)
                 elif kind == "art":
-                    try:
-                        self.cover_img = load_cover(data[0])
-                        self.cover_cache = {}
-                        self.cover_t = time.time() - self.t0
-                    except Exception:
-                        pass
+                    self._show_cover(data[0])
                 elif kind == "update":
                     self._show_update(data[0])
                 elif kind == "install":
