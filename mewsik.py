@@ -84,6 +84,7 @@ DEFAULTS = {
     "output_dir": str(Path.home() / "Music"),
     "embed_art": True,
     "playlist_folders": True,
+    "album_cover_file": True,          # save cover.jpg into each album folder
     "folder_template": "{artist} - {album}",   # {artist} {album} {year}, "/" makes a sub-folder
     "check_updates": True,
     "ascii_titlebar": True,            # false = use the normal Windows title bar
@@ -270,6 +271,7 @@ class Downloader:
         self.failed = 0
         self._cur_track = None
         self._folder = None
+        self._covered = set()                # album folders that already got cover.jpg
 
     def log(self, text):
         self.post("log", text)
@@ -337,6 +339,21 @@ class Downloader:
                 parts = render_folder("{playlist}", playlist=info.get("playlist_title") or info.get("playlist_id"))
             self._folder = out.joinpath(*parts)
         return self._folder
+
+    def album_cover(self, audio_path, fallback_url=None):
+        """cover.jpg for an album folder, from the saved file's embedded art (or the thumbnail)."""
+        folder = Path(audio_path).parent
+        if not self.opts.get("album_cover_file") or folder in self._covered:
+            return
+        self._covered.add(folder)
+        data = embedded_cover(audio_path)
+        if not data and fallback_url:
+            try:
+                data = http_get(fallback_url)
+            except Exception:
+                data = None
+        if save_album_cover(folder, data):
+            self.log(f"[+] saved  {folder.name}{os.sep}cover.jpg")
 
     def cancel(self):
         self.stop.set()
@@ -433,8 +450,11 @@ class Downloader:
                 raise DownloadCancelled()
             if d["status"] == "finished" and d.get("postprocessor") == "MoveFiles":
                 self.saved += 1
-                path = (d.get("info_dict") or {}).get("filepath", "")
+                info = d.get("info_dict") or {}
+                path = info.get("filepath", "")
                 self.log(f"[+] saved  {Path(path).name if path else '(file)'}")
+                if path and self._folder is not None and is_album_url(url) and self.opts["playlist_folders"]:
+                    self.album_cover(path, info.get("thumbnail"))
 
         ydl_opts = {
             "format": "bestaudio/best",
@@ -483,6 +503,7 @@ class Downloader:
                 folder = ["{list-name}"]
         template = str(out.joinpath(*folder, name))
         self._sp_out, self._sp_t0 = out, time.time() - 2
+        self._sp_album = bool(folder) and bool(re.search(r"(/|:)(album|artist)(/|:)", url))
 
         def first_cover():
             # the album / playlist cover right away, from Spotify's public oEmbed (no login)
@@ -573,6 +594,8 @@ class Downloader:
                 artist, _, title = song.partition(" - ")
                 self.track_started(path or song, title or song, artist if title else "", "",
                                    art_bytes=embedded_cover(path) if path else None)
+                if path and self._sp_album:
+                    self.album_cover(path)
             threading.Thread(target=cover_from_file, daemon=True).start()
             frac = done / total if total else None
             self.progress(frac, f"downloaded  {song}", f"{done}/{total}" if total else "")
@@ -646,8 +669,9 @@ class Updater:
 LEVELS = 12
 
 
-def load_cover(data, size):
-    """Decode cover-art bytes into a square RGB image of `size` px (letterbox bars trimmed)."""
+def square_cover(data, size=None):
+    """Decode cover-art bytes into a square RGB image (letterbox bars trimmed).
+    size=None keeps the full resolution."""
     from PIL import Image, ImageOps
 
     im = Image.open(io.BytesIO(data))
@@ -656,7 +680,28 @@ def load_cover(data, size):
     box = im.convert("L").point(lambda v: 255 if v > 16 else 0).getbbox()
     if box and box[2] - box[0] > im.width * 0.3 and box[3] - box[1] > im.height * 0.3:
         im = im.crop(box)
-    return ImageOps.fit(im, (size, size), Image.LANCZOS)
+    side = size or min(im.size)
+    return ImageOps.fit(im, (side, side), Image.LANCZOS)
+
+
+def load_cover(data, size):
+    return square_cover(data, size)
+
+
+_cover_lock = threading.Lock()
+
+
+def save_album_cover(folder, data):
+    """Write cover.jpg into an album folder (once). Returns True if written."""
+    dest = Path(folder) / "cover.jpg"
+    with _cover_lock:
+        if not data or dest.exists():
+            return False
+        try:
+            square_cover(data).save(dest, "JPEG", quality=92)
+            return True
+        except Exception:
+            return False
 
 
 DOT_PITCH = 4          # px per dot — the same everywhere (cat, title, visualizer)
@@ -988,6 +1033,9 @@ class App(ctk.CTk):
         self.folders = AsciiToggle(row2, "folder per album/playlist", self.settings["playlist_folders"],
                                    font=self.f_body)
         self.folders.pack(side="left", padx=12)
+        self.cover_file = AsciiToggle(row2, "cover.jpg in album folders", self.settings["album_cover_file"],
+                                      font=self.f_body)
+        self.cover_file.pack(side="left")
         self._on_format(self.settings["format"])
 
         # 03 output
@@ -1380,6 +1428,7 @@ class App(ctk.CTk):
             bitrate=self.rate.value,
             output_dir=self.out_var.get().strip() or DEFAULTS["output_dir"],
             embed_art=self.art.value,
+            album_cover_file=self.cover_file.value,
             playlist_folders=self.folders.value,
             folder_template=self.folder_tmpl,
         )

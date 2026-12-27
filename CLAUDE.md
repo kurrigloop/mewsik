@@ -10,7 +10,7 @@ Black & white, ASCII/dot-matrix music downloader for Windows. Owner: kurrigloop.
 - **Updater**: `Updater` checks `GITHUB_REPO` releases/latest on launch (frozen builds only), downloads `*-setup.exe`, runs it with `/VERYSILENT`; the installer relaunches the app.
 - **Window**: custom ASCII title bar (`[ - ] [ □ ] [ x ]`) on a borderless window (`overrideredirect`); Windows taskbar entry restored via WS_EX_APPWINDOW, minimize briefly restores the frame, maximize uses the work area, ◢ corner resizes. Use `tk.Tk.wm_geometry` (CTk's `geometry` rescales). `"ascii_titlebar": false` in settings falls back to the native bar.
 - **Album art**: real cover image (PIL → ImageTk) in a square left of the waveform; yt-dlp thumbnail per track, Spotify oEmbed then embedded cover from each saved file.
-- **Folders**: `folder_template` (tokens {artist} {album} {year}, `/` = sub-folder); the path line in section 03 cycles `FOLDER_STYLES`, ✎ for custom. Album folder decided once per album from its first track; non-album playlists → playlist name.
+- **Folders**: `folder_template` (tokens {artist} {album} {year}, `/` = sub-folder); the path line in section 03 cycles `FOLDER_STYLES`, ✎ for custom. Album folder decided once per album from its first track; non-album playlists → playlist name. Optional `album_cover_file` tick writes a square `cover.jpg` (letterbox trimmed) into album folders only, from the first saved track's embedded art.
 - **Settings**: `%APPDATA%\Mewsik\settings.json` (migrates from the old `%APPDATA%\MusicDownloader`).
 
 ## Build & release
