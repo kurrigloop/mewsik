@@ -41,8 +41,10 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "..\dist\Mewsik\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Mewsik"; Filename: "{app}\Mewsik.exe"
-Name: "{autodesktop}\Mewsik"; Filename: "{app}\Mewsik.exe"; Tasks: desktopicon
+; AppUserModelID matches the one Mewsik.exe sets, so the taskbar treats the running window
+; and these shortcuts as one app and uses the exe's own icon.
+Name: "{autoprograms}\Mewsik"; Filename: "{app}\Mewsik.exe"; AppUserModelID: "mewsik.app"
+Name: "{autodesktop}\Mewsik"; Filename: "{app}\Mewsik.exe"; Tasks: desktopicon; AppUserModelID: "mewsik.app"
 
 [Run]
 ; Also runs after a silent auto-update, so Mewsik reopens by itself.

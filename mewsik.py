@@ -1164,6 +1164,7 @@ class App(ctk.CTk):
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (style & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW)
             self.withdraw()
             self.after(10, self.deiconify)
+            self.after(60, self._set_win_icons)
         except Exception:
             pass
 
@@ -1225,9 +1226,45 @@ class App(ctk.CTk):
         try:
             if IS_WINDOWS and (ASSETS / "icon.ico").exists():
                 self.iconbitmap(str(ASSETS / "icon.ico"))
+                self._set_win_icons()
             elif (ASSETS / "icon.png").exists():
                 self._icon_img = tk.PhotoImage(file=str(ASSETS / "icon.png"))
                 self.iconphoto(True, self._icon_img)
+        except Exception:
+            pass
+
+    def _set_win_icons(self):
+        """Give Windows the icon sizes it really wants (taskbar + title), picked from icon.ico
+        for this screen's scaling. Tk alone hands over one small size that gets stretched."""
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            vp = ctypes.c_void_p
+            user32.GetParent.restype = vp
+            user32.LoadImageW.restype = vp
+            user32.LoadImageW.argtypes = [vp, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int,
+                                          ctypes.c_uint]
+            user32.SendMessageW.argtypes = [vp, ctypes.c_uint, vp, vp]
+            setclass = getattr(user32, "SetClassLongPtrW", None) or user32.SetClassLongW
+            setclass.argtypes = [vp, ctypes.c_int, vp]
+            hwnd = user32.GetParent(self.winfo_id())
+            try:
+                dpi = user32.GetDpiForWindow(vp(hwnd)) or 96
+            except Exception:
+                dpi = 96
+            path = str(ASSETS / "icon.ico")
+            IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON = 1, 0x10, 0x80
+            big = user32.LoadImageW(None, path, IMAGE_ICON, round(32 * dpi / 96), round(32 * dpi / 96),
+                                    LR_LOADFROMFILE)
+            small = user32.LoadImageW(None, path, IMAGE_ICON, round(16 * dpi / 96), round(16 * dpi / 96),
+                                      LR_LOADFROMFILE)
+            if big:
+                user32.SendMessageW(hwnd, WM_SETICON, 1, big)        # ICON_BIG: taskbar, alt-tab
+                setclass(hwnd, -14, big)                             # GCLP_HICON
+            if small:
+                user32.SendMessageW(hwnd, WM_SETICON, 0, small)      # ICON_SMALL
+                setclass(hwnd, -34, small)                           # GCLP_HICONSM
+            self._hicons = (big, small)                              # keep the handles alive
         except Exception:
             pass
 
